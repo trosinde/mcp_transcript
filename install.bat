@@ -29,34 +29,114 @@ echo.
 :: ----------------------------------------------------------------------------
 echo [1/10] Checking Python installation...
 
-set PYTHON_CMD=python
-set PYTHON_INSTALLED=0
+set PYTHON_CMD=
+set PYTHON_VERSION=
 set PYTHON_VERSION_OK=0
 
-:: Check if python is available
-python --version >nul 2>&1
-if not errorlevel 1 (
-    set PYTHON_INSTALLED=1
-    for /f "tokens=2" %%i in ('python --version 2^>^&1') do set PYTHON_VERSION=%%i
-    echo        Found Python !PYTHON_VERSION!
+:: IMPORTANT: Prefer standard Python (py launcher) over Anaconda
+:: Anaconda Python causes DLL conflicts with ML libraries like ctranslate2
 
-    :: Extract major and minor version numbers
-    for /f "tokens=1,2 delims=." %%a in ("!PYTHON_VERSION!") do (
-        set PYTHON_MAJOR=%%a
-        set PYTHON_MINOR=%%b
-    )
+:: First, try py launcher with specific versions (3.11, 3.12, 3.10)
+:: This ensures we get standard Python, not Anaconda
+for %%V in (3.11 3.12 3.10) do (
+    if not defined PYTHON_CMD (
+        py -%%V --version >nul 2>&1
+        if not errorlevel 1 (
+            set PYTHON_CMD=py -%%V
+            for /f "tokens=2" %%i in ('py -%%V --version 2^>^&1') do set PYTHON_VERSION=%%i
+            echo        Found Python !PYTHON_VERSION! via py launcher
 
-    :: Check if Python version is 3.10 or higher
-    if !PYTHON_MAJOR! GEQ 3 (
-        if !PYTHON_MINOR! GEQ 10 (
-            set PYTHON_VERSION_OK=1
-            echo [OK] Python !PYTHON_VERSION! meets requirements ^(3.10+^)
+            :: Verify it's not Anaconda (check for "packaged by Anaconda" in version string)
+            py -%%V -c "import sys; exit(1 if 'anaconda' in sys.version.lower() else 0)" 2>nul
+            if not errorlevel 1 (
+                set PYTHON_VERSION_OK=1
+                echo [OK] Standard Python !PYTHON_VERSION! ^(via py -%%V^) - recommended
+            ) else (
+                echo [WARNING] py -%%V points to Anaconda, skipping...
+                set PYTHON_CMD=
+            )
         )
     )
 )
 
+:: If py launcher didn't find standard Python, check direct paths
+if not defined PYTHON_CMD (
+    :: Check common installation paths for standard Python
+    for %%P in (
+        "%LOCALAPPDATA%\Programs\Python\Python311\python.exe"
+        "%LOCALAPPDATA%\Programs\Python\Python312\python.exe"
+        "%LOCALAPPDATA%\Programs\Python\Python310\python.exe"
+        "%ProgramFiles%\Python311\python.exe"
+        "%ProgramFiles%\Python312\python.exe"
+        "%ProgramFiles%\Python310\python.exe"
+    ) do (
+        if not defined PYTHON_CMD (
+            if exist %%P (
+                set PYTHON_CMD=%%P
+                for /f "tokens=2" %%i in ('%%P --version 2^>^&1') do set PYTHON_VERSION=%%i
+                echo        Found Python !PYTHON_VERSION! at %%P
+                set PYTHON_VERSION_OK=1
+                echo [OK] Standard Python !PYTHON_VERSION! found
+            )
+        )
+    )
+)
+
+:: Last resort: check generic 'python' command but warn if it's Anaconda
+if not defined PYTHON_CMD (
+    python --version >nul 2>&1
+    if not errorlevel 1 (
+        for /f "tokens=2" %%i in ('python --version 2^>^&1') do set PYTHON_VERSION=%%i
+        echo        Found Python !PYTHON_VERSION!
+
+        :: Check if this is Anaconda
+        python -c "import sys; exit(1 if 'anaconda' in sys.version.lower() else 0)" 2>nul
+        if errorlevel 1 (
+            echo.
+            echo [WARNING] ============================================================
+            echo [WARNING] Detected Anaconda Python!
+            echo [WARNING] Anaconda causes DLL conflicts with ML libraries.
+            echo [WARNING] ============================================================
+            echo.
+            echo [INFO] Recommended: Install standard Python from python.org
+            echo        Run: winget install Python.Python.3.11
+            echo        Then restart this script.
+            echo.
+            set /p USE_ANACONDA="Continue with Anaconda anyway? (y/N): "
+            if /i not "!USE_ANACONDA!"=="y" (
+                echo.
+                echo Installation cancelled. Please install standard Python and try again.
+                pause
+                exit /b 1
+            )
+            echo [WARNING] Proceeding with Anaconda - some features may not work correctly
+        )
+
+        :: Extract major and minor version numbers
+        for /f "tokens=1,2 delims=." %%a in ("!PYTHON_VERSION!") do (
+            set PYTHON_MAJOR=%%a
+            set PYTHON_MINOR=%%b
+        )
+
+        :: Check if Python version is 3.10 or higher
+        if !PYTHON_MAJOR! GEQ 3 (
+            if !PYTHON_MINOR! GEQ 10 (
+                if !PYTHON_MINOR! LEQ 12 (
+                    set PYTHON_CMD=python
+                    set PYTHON_VERSION_OK=1
+                    echo [OK] Python !PYTHON_VERSION! meets requirements ^(3.10-3.12^)
+                ) else (
+                    echo [WARNING] Python !PYTHON_VERSION! is too new - packages may not have wheels
+                    echo [INFO] Recommended: Python 3.10, 3.11, or 3.12
+                )
+            )
+        )
+    )
+)
+
+:: If no suitable Python found, try to install
 if !PYTHON_VERSION_OK! EQU 0 (
-    echo [INFO] Python 3.10+ not found. Attempting automatic installation...
+    echo [INFO] Suitable Python ^(3.10-3.12^) not found. Attempting automatic installation...
     echo.
 
     :: Try winget first (Windows 10/11)
@@ -94,14 +174,18 @@ if !PYTHON_VERSION_OK! EQU 0 (
     echo.
     echo Please install Python manually:
     echo   1. Go to: https://www.python.org/downloads/
-    echo   2. Download Python 3.11 or later
+    echo   2. Download Python 3.11 ^(recommended^) or 3.12
     echo   3. Run the installer
     echo   4. IMPORTANT: Check "Add Python to PATH" during installation
     echo   5. Restart this script after installation
     echo.
+    echo NOTE: Avoid using Anaconda Python - use standard python.org Python.
+    echo.
     pause
     exit /b 1
 )
+
+echo        Using: !PYTHON_CMD!
 echo.
 
 :: ----------------------------------------------------------------------------
@@ -203,13 +287,14 @@ if exist .venv (
 :: [4/10] Create Virtual Environment
 :: ----------------------------------------------------------------------------
 echo [4/10] Creating virtual environment in .venv...
+echo        Using: !PYTHON_CMD!
 
-python -m venv .venv
+!PYTHON_CMD! -m venv .venv
 if errorlevel 1 (
     echo [ERROR] Failed to create virtual environment.
     echo.
     echo Make sure you have the venv module installed.
-    echo Try: python -m pip install --upgrade pip setuptools
+    echo Try: !PYTHON_CMD! -m pip install --upgrade pip setuptools
     pause
     exit /b 1
 )

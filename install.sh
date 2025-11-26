@@ -62,18 +62,81 @@ echo -e "${BLUE}[1/10]${NC} Checking Python installation..."
 PYTHON_CMD=""
 PYTHON_VERSION_OK=0
 
-# Check for python3
-if command -v python3 &> /dev/null; then
-    PYTHON_VERSION=$(python3 --version 2>&1 | awk '{print $2}')
-    PYTHON_MAJOR=$(echo $PYTHON_VERSION | cut -d. -f1)
-    PYTHON_MINOR=$(echo $PYTHON_VERSION | cut -d. -f2)
+# IMPORTANT: Prefer standard Python over Anaconda/Miniconda
+# Anaconda Python causes DLL/library conflicts with ML packages like ctranslate2
 
-    echo "        Found Python $PYTHON_VERSION"
+# Function to check if Python is from Anaconda
+is_anaconda() {
+    local python_path="$1"
+    if $python_path -c "import sys; exit(0 if 'anaconda' in sys.version.lower() or 'conda' in sys.executable.lower() else 1)" 2>/dev/null; then
+        return 0  # Is Anaconda
+    fi
+    return 1  # Not Anaconda
+}
 
-    if [ "$PYTHON_MAJOR" -ge 3 ] && [ "$PYTHON_MINOR" -ge 10 ]; then
-        PYTHON_VERSION_OK=1
-        PYTHON_CMD="python3"
-        echo -e "${GREEN}[OK] Python $PYTHON_VERSION meets requirements (3.10+)${NC}"
+# First, try specific python versions (3.11, 3.12, 3.10) to find standard Python
+for PY_VER in python3.11 python3.12 python3.10; do
+    if command -v $PY_VER &> /dev/null; then
+        PYTHON_VERSION=$($PY_VER --version 2>&1 | awk '{print $2}')
+        echo "        Found $PY_VER: $PYTHON_VERSION"
+
+        if ! is_anaconda "$PY_VER"; then
+            PYTHON_MAJOR=$(echo $PYTHON_VERSION | cut -d. -f1)
+            PYTHON_MINOR=$(echo $PYTHON_VERSION | cut -d. -f2)
+
+            if [ "$PYTHON_MAJOR" -ge 3 ] && [ "$PYTHON_MINOR" -ge 10 ] && [ "$PYTHON_MINOR" -le 12 ]; then
+                PYTHON_VERSION_OK=1
+                PYTHON_CMD="$PY_VER"
+                echo -e "${GREEN}[OK] Standard Python $PYTHON_VERSION meets requirements (3.10-3.12)${NC}"
+                break
+            fi
+        else
+            echo -e "${YELLOW}        Skipping $PY_VER (Anaconda detected)${NC}"
+        fi
+    fi
+done
+
+# If no specific version found, check generic python3
+if [ -z "$PYTHON_CMD" ]; then
+    if command -v python3 &> /dev/null; then
+        PYTHON_VERSION=$(python3 --version 2>&1 | awk '{print $2}')
+        PYTHON_MAJOR=$(echo $PYTHON_VERSION | cut -d. -f1)
+        PYTHON_MINOR=$(echo $PYTHON_VERSION | cut -d. -f2)
+
+        echo "        Found Python $PYTHON_VERSION"
+
+        # Check if it's Anaconda
+        if is_anaconda "python3"; then
+            echo ""
+            echo -e "${YELLOW}[WARNING] ============================================================${NC}"
+            echo -e "${YELLOW}[WARNING] Detected Anaconda/Miniconda Python!${NC}"
+            echo -e "${YELLOW}[WARNING] Anaconda can cause library conflicts with ML packages.${NC}"
+            echo -e "${YELLOW}[WARNING] ============================================================${NC}"
+            echo ""
+            echo -e "${BLUE}[INFO]${NC} Recommended: Install standard Python from python.org"
+            echo "        macOS:         brew install python@3.11"
+            echo "        Ubuntu/Debian: sudo apt install python3.11 python3.11-venv"
+            echo "        Fedora/RHEL:   sudo dnf install python3.11"
+            echo ""
+            read -p "Continue with Anaconda anyway? (y/N): " USE_ANACONDA
+            if [[ ! "$USE_ANACONDA" =~ ^[Yy]$ ]]; then
+                echo ""
+                echo "Installation cancelled. Please install standard Python and try again."
+                exit 1
+            fi
+            echo -e "${YELLOW}[WARNING] Proceeding with Anaconda - some features may not work correctly${NC}"
+        fi
+
+        if [ "$PYTHON_MAJOR" -ge 3 ] && [ "$PYTHON_MINOR" -ge 10 ]; then
+            if [ "$PYTHON_MINOR" -le 12 ]; then
+                PYTHON_VERSION_OK=1
+                PYTHON_CMD="python3"
+                echo -e "${GREEN}[OK] Python $PYTHON_VERSION meets requirements (3.10-3.12)${NC}"
+            else
+                echo -e "${YELLOW}[WARNING] Python $PYTHON_VERSION is too new - packages may not have wheels${NC}"
+                echo -e "${BLUE}[INFO]${NC} Recommended: Python 3.10, 3.11, or 3.12"
+            fi
+        fi
     fi
 fi
 
