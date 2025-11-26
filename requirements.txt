@@ -1,0 +1,16 @@
+# MCP Transcript - Python Dependencies
+# Install with: pip install -r requirements.txt
+
+# Core dependencies
+faster-whisper>=1.0.0
+pyannote.audio>=3.1.0
+pydub>=0.25.1
+click>=8.1.0
+rich>=13.0.0
+
+# Audio processing / ML
+torch>=2.0.0
+torchaudio>=2.0.0
+
+# Utilities
+python-dotenv>=1.0.0
